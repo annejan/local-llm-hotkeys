@@ -221,6 +221,10 @@ downloaded, and does not say which ones read images (needed for screenshots). In
 instructions hidden in texts (`tests/injection.py`), the small vision models followed them far
 more often than `qwen3.5:9b` and `gemma4-it:e4b`.
 
+A big chat model stays in memory after it answers. Click **Free memory** in the window to give
+that memory back: it loads the small `AIKEY_FREE_MODEL` (default `hy-mt2-flash:1.8b`), and
+FastFlowLM keeps only one chat model, so the big one goes. The next answer loads it again.
+
 ### Explain the active window or a region
 
 Ctrl+Alt+Copilot or Meta+Shift+W (`aikey --screen`) takes a screenshot of the active window and
@@ -563,6 +567,7 @@ does not rename the keys in your config: do that when you like.
 | `AIKEY_MODEL` | `qwen3.5:9b` | chat model for `aikey` (must read images for `--screen`) |
 | `AIKEY_MODELS` | (none) | models to choose from per chat, comma-separated; a menu with two or more |
 | `AIKEY_HISTORY` | `1` | `0`: do not save `aikey` chats |
+| `AIKEY_FREE_MODEL` | `hy-mt2-flash:1.8b` | small model that Free memory in the `aikey` window loads |
 | `DICTATE_LANG` | `HOTKEYS_LANGUAGE` | language you speak to `dictate` (empty = Whisper guesses) |
 | `DICTATE_SILENCE` | `150` | microphone level that counts as quiet |
 | `DICTATE_PAUSE` | `2` | seconds of quiet after speech that end a dictation |

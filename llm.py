@@ -167,6 +167,15 @@ def complete(system, text, model, temperature=0.2):
                 model, temperature)
 
 
+def load(model, timeout=600):
+    """Make the server load a model, with a request for one token. FastFlowLM keeps one chat
+    model in memory, so loading a small one frees the memory of a big one."""
+    body = _body([{"role": "user", "content": "hi"}], model, 0, False)
+    body["max_tokens"] = 1
+    with _request(body, timeout) as r:
+        r.read()
+
+
 DRAIN_AT_EXIT = 30  # seconds a program waits at exit for stopped answers to end (see _Stream)
 _END = object()
 _streams = set()  # streams whose reader still runs
