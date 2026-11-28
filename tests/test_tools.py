@@ -480,6 +480,69 @@ class WindowModels(QtWindow):
         self.assertEqual(status, f"loading {ask.MODEL}…")
 
 
+class FreeMemory(QtWindow):
+    """Free memory: load the small model, so that FastFlowLM drops the big one."""
+
+    def setUp(self):
+        super().setUp()
+        self.real_load, self.loaded = llm.load, []
+        llm.load = lambda model, timeout=600: self.loaded.append(model)
+
+    def tearDown(self):
+        llm.load = self.real_load
+        super().tearDown()
+
+    def free(self, w):
+        w.free_memory()
+        status, enabled = w.status.text(), w.button.isEnabled()
+        end = time.time() + 3
+        while time.time() < end and w.freeing:
+            self.QApplication.processEvents()
+            time.sleep(0.01)
+        self.QApplication.processEvents()
+        return status, enabled
+
+    def test_free_then_the_next_answer_loads(self):
+        w = self.window(["a:1b", "b:2b"])
+        self.ask(w, "one")
+        status, enabled = self.free(w)
+        self.assertEqual(status, f"freeing memory: loading {ask.FREE_MODEL}…")
+        self.assertFalse(enabled, "Send is off while the memory is freed")
+        self.assertEqual(self.loaded, [ask.FREE_MODEL])
+        self.assertTrue(w.button.isEnabled() and w.free.isEnabled() and w.models.isEnabled())
+        self.assertEqual(w.status.text(), f"memory freed; the next answer loads {ask.MODEL} again")
+        status, _ = self.ask(w, "two")
+        self.assertEqual(status, f"loading {ask.MODEL}…")
+
+    def test_a_failure_shows_and_unlocks(self):
+        def fail(model, timeout=600):
+            raise llm.Error("server down")
+        llm.load = fail
+        w = self.window(["a:1b"])
+        self.free(w)
+        self.assertEqual(w.status.text(), "freeing memory failed: Error: server down")
+        self.assertTrue(w.button.isEnabled() and w.free.isEnabled())
+        self.assertIsNone(w.last_model, "nothing was loaded, so the next answer is no switch")
+
+    def test_load_asks_for_one_token(self):
+        sent = []
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        real = llm._request
+        llm._request = lambda body, timeout: sent.append(body) or Answer(b"{}")
+        try:
+            self.real_load("small:1b")
+        finally:
+            llm._request = real
+        self.assertEqual((sent[0]["model"], sent[0]["max_tokens"], sent[0]["stream"]), ("small:1b", 1, False))
+
+
 class PastedImages(QtWindow):
     """Paste or drop an image in the question box: it goes with the next question."""
 

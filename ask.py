@@ -26,6 +26,7 @@ Uses the shared config file (~/.config/local-llm-hotkeys/config, HOTKEYS_URL).
   AIKEY_MODELS  models to choose from in the window, such as qwen3.5:9b,gemma4-it:e4b,gpt-oss:20b;
                 with two or more, a menu picks the model per chat (/model in the terminal)
   AIKEY_HISTORY default 1; 0 = do not save chats
+  AIKEY_FREE_MODEL  the small model that "Free memory" loads, default hy-mt2-flash:1.8b
   AIKEY_SCREEN_PROMPT  the first question for --screen ({language} = your language)
   OCR_MODEL     the model that reads text for --ocr, default AIKEY_MODEL (it must read images)
   OCR_LANGS     tesseract languages for --ocr, such as eng+nld; default: all installed ones
@@ -52,6 +53,9 @@ MODEL = llm.conf.get("AIKEY_MODEL", "qwen3.5:9b")
 # Models to choose from (AIKEY_MODELS=a,b,c). Not the server's list: FastFlowLM lists every model it
 # knows, also the ones that are not downloaded, and does not say which can chat or read images.
 MODELS = list(dict.fromkeys(m.strip() for m in llm.conf.get("AIKEY_MODELS", "").split(",") if m.strip()))
+
+# "Free memory" loads this small model: FastFlowLM keeps one chat model, so the big one goes.
+FREE_MODEL = llm.conf.get("AIKEY_FREE_MODEL") or "hy-mt2-flash:1.8b"
 
 
 def choosing():
@@ -596,6 +600,7 @@ def window(first=None, chat=None, title=None):
         """Carries pieces from the request thread to the window (Qt queues the signals)."""
         piece = Signal(str)
         done = Signal(str)  # "" when complete, "stopped", or an error text
+        freed = Signal(str)  # "Free memory" ended: "" when it worked, or an error text
 
     def confirm(parent, text):
         """Yes or No. Plain text: a chat title or a link must not show as rich text."""
@@ -668,6 +673,7 @@ def window(first=None, chat=None, title=None):
             self.answer, self.error, self.render_due = "", "", False
             # picked: the model chosen in the menu, for new chats (a tool's chat has its own model)
             self.title, self.last_model, self.picked = title, None, None
+            self.freeing = False
             self.setWindowTitle(title or f"aikey — {self.chat.model}")
             self.resize(1000, 680)
 
@@ -701,6 +707,9 @@ def window(first=None, chat=None, title=None):
             new = QPushButton("New chat", clicked=self.new_chat)
             copy = QPushButton("Copy answer", clicked=self.copy_answer)
             saved = QPushButton("Saved chats", clicked=self.toggle_list, enabled=SAVE)
+            self.free = QPushButton("Free memory", clicked=self.free_memory)
+            self.free.setToolTip(f"Load the small {FREE_MODEL}, so that the model server drops the "
+                                 "big chat model and frees its memory. The next answer loads it again.")
 
             # A menu of models, only when AIKEY_MODELS names two or more: the model of this chat.
             self.models = None
@@ -712,7 +721,7 @@ def window(first=None, chat=None, title=None):
             row = QHBoxLayout()
             row.addWidget(saved)
             row.addWidget(self.status, 1)
-            for b in (self.models, new, copy, self.button):
+            for b in (self.models, new, copy, self.free, self.button):
                 if b:
                     row.addWidget(b)
             right = QWidget()
@@ -740,6 +749,7 @@ def window(first=None, chat=None, title=None):
             self.stream = Stream()
             self.stream.piece.connect(self.on_piece)
             self.stream.done.connect(self.on_done)
+            self.stream.freed.connect(self.on_freed)
             self.fill_list()
             self.render()
             self.input.setFocus()
@@ -877,6 +887,8 @@ def window(first=None, chat=None, title=None):
         def send(self, question=None):
             """Send the input box with the pasted images, or a given question (text, or a list
             with a screenshot)."""
+            if self.freeing:
+                return
             if self.busy:
                 return self.stop_answer()
             if not question:
@@ -942,6 +954,35 @@ def window(first=None, chat=None, title=None):
             self.status.setText(result if result == "stopped" else "")
             self.fill_list()
             self.render()
+            self.input.setFocus()
+
+        def free_memory(self):
+            """Load FREE_MODEL in the background, so that the server drops the big chat model."""
+            if self.busy or self.freeing:
+                return
+            self.freeing = True
+            for b in (self.button, self.free, self.models):
+                if b:
+                    b.setEnabled(False)
+            self.status.setText(f"freeing memory: loading {FREE_MODEL}…")
+
+            def work():
+                try:
+                    llm.load(FREE_MODEL)
+                    result = ""
+                except Exception as e:  # anything, or the buttons stay off
+                    result = f"freeing memory failed: {type(e).__name__}: {e}"
+                self.stream.freed.emit(result)
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_freed(self, result):
+            self.freeing = False
+            for b in (self.button, self.free, self.models):
+                if b:
+                    b.setEnabled(True)
+            if not result:
+                self.last_model = FREE_MODEL  # so the next answer says it loads its model
+            self.status.setText(result or f"memory freed; the next answer loads {self.chat.model} again")
             self.input.setFocus()
 
         def new_chat(self):
